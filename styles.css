@@ -1,9 +1,20 @@
-  *,
+*,
   *::before,
   *::after {
     box-sizing: border-box;
     margin: 0;
     padding: 0;
+  }
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background: #1b3f6b;
+  }
+  @supports (height: 100dvh) {
+    #root > div {
+      min-height: 100dvh !important;
+    }
   }
   body {
     font-family:

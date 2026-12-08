@@ -1,4 +1,4 @@
-  const { useState, useEffect, useRef } = React;
+const { useState, useEffect, useRef } = React;
   const h = React.createElement;
 
   const BRAND = "#1b3f6b",
@@ -27,9 +27,9 @@
     for (const d of Object.keys(DC)) if (c.startsWith(d)) return d;
     return "CC";
   }
-  /* ---------- Supabase data layer ---------- */
+  
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  const STUDENT_DOMAIN = "students.nemsu.edu.ph"; // only used as a login identifier
+  const STUDENT_DOMAIN = "students.nemsu.edu.ph";
   const idToEmail = (id) => `${String(id).trim().toLowerCase()}@${STUDENT_DOMAIN}`;
   const must = (res) => {
     if (res.error) throw new Error(res.error.message);
@@ -44,6 +44,9 @@
     course: r.course, year: r.year, subjectIds: r.subject_ids || [],
     date: r.date, conf: r.conf, status: r.status,
   });
+
+ 
+  const safeLog = (fn) => { try { Promise.resolve(fn()).catch(() => {}); } catch (_) {} };
 
   const db = {
     async myProfile(uid) {
@@ -78,7 +81,7 @@
         identifier, role, success: false, user_agent: navigator.userAgent,
       });
     },
-    // Uses a throw-away client so the current session (e.g. the admin) is untouched.
+  
     async createStudent(d) {
       const tmp = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -373,6 +376,7 @@
     const [lid, setLid] = useState("");
     const [lpass, setLpass] = useState("");
     const [lrole, setLrole] = useState("student");
+    const [loggingIn, setLoggingIn] = useState(false);
     const [reg, setReg] = useState({
       name: "",
       studentId: "",
@@ -458,35 +462,66 @@
           if (data.session) {
             const p = await db.myProfile(data.session.user.id);
             if (p) await enter(p);
+            else await sb.auth.signOut();
           }
         } catch (err) {
           console.error(err);
+          try { await sb.auth.signOut(); } catch (_) {}
         }
         setBooting(false);
       })();
     }, []);
 
     async function login() {
-      if (!lid.trim() || !lpass) return toast("error", "Enter your ID and password.");
+      if (loggingIn) return;
+      const id = lid.trim();
+      if (!id || !lpass) return toast("error", "Enter your ID and password.");
       const bad = lrole === "admin" ? "Invalid admin credentials." : "Invalid Student ID or password.";
-      await run(async () => {
-        const email = lrole === "admin" ? lid.trim() : idToEmail(lid);
+      setLoggingIn(true);
+      try {
+        const email = lrole === "admin" ? id.toLowerCase() : idToEmail(id);
         const { data, error } = await sb.auth.signInWithPassword({ email, password: lpass });
         if (error) {
-          await db.logFailed(lid.trim(), lrole);
-          return toast("error", bad);
+          console.error("Login error:", error);
+          safeLog(() => db.logFailed(id, lrole));
+          const m = error.message || "";
+          if (/invalid login credentials/i.test(m)) return toast("error", bad);
+          if (/not confirmed/i.test(m))
+            return toast("error", "Email not confirmed. In Supabase turn OFF 'Confirm email' (Authentication → Providers → Email) or confirm this user.");
+          if (/failed to fetch|network|load failed/i.test(m) || error.status === 0)
+            return toast("error", "Cannot reach the server. Check your internet connection.");
+          if (/invalid api key|apikey/i.test(m))
+            return toast("error", "Invalid Supabase key in config.js.");
+          return toast("error", m || bad);
         }
-        const p = await db.myProfile(data.user.id);
-        if (!p || p.role !== lrole) {
+        let p;
+        try {
+          p = await db.myProfile(data.user.id);
+        } catch (e) {
+          console.error("Profile load error:", e);
           await sb.auth.signOut();
-          await db.logFailed(lid.trim(), lrole);
-          return toast("error", bad);
+          return toast("error", "Signed in, but your profile could not be loaded: " + e.message + " (check the RLS policy on 'profiles').");
         }
-        await db.logLogin(p);
+        if (!p) {
+          await sb.auth.signOut();
+          return toast("error", "This account has no profile record. Add a row to the 'profiles' table with id = " + data.user.id);
+        }
+        if (p.role !== lrole) {
+          await sb.auth.signOut();
+          safeLog(() => db.logFailed(id, lrole));
+          return toast("error", "This is a " + p.role + " account. Switch to the " + (p.role === "admin" ? "Administrator" : "Student") + " tab.");
+        }
+        safeLog(() => db.logLogin(p));
         await enter(p);
         setLid("");
         setLpass("");
-      });
+      } catch (err) {
+        console.error(err);
+        try { await sb.auth.signOut(); } catch (_) {}
+        toast("error", err.message || "Something went wrong.");
+      } finally {
+        setLoggingIn(false);
+      }
     }
     async function doReg() {
       if (!reg.name || !reg.studentId || !reg.password || !reg.email)
@@ -602,7 +637,7 @@
         "div",
         {
           style: {
-            minHeight: 640,
+            minHeight: "100vh",
             background: BRAND,
             display: "flex",
             flexDirection: "column",
@@ -799,6 +834,7 @@
           {
             className: "btn btn-navy",
             onClick: login,
+            disabled: loggingIn,
             style: {
               width: "100%",
               justifyContent: "center",
@@ -806,8 +842,8 @@
               fontSize: 14,
             },
           },
-          "Sign in ",
-          h("i", { className: "ti ti-arrow-right" }),
+          loggingIn ? "Signing in…" : "Sign in ",
+          !loggingIn && h("i", { className: "ti ti-arrow-right" }),
         ),
         lrole === "student" &&
           h(
@@ -1014,7 +1050,7 @@
       "div",
       {
         style: {
-          minHeight: 640,
+          minHeight: "100vh",
           display: "flex",
           flexDirection: "column",
           background: "#f1f5f9",
