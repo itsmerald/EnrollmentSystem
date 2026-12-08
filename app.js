@@ -27,9 +27,9 @@ const { useState, useEffect, useRef } = React;
     for (const d of Object.keys(DC)) if (c.startsWith(d)) return d;
     return "CC";
   }
-  
+  /* ---------- Supabase data layer ---------- */
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  const STUDENT_DOMAIN = "students.nemsu.edu.ph";
+  const STUDENT_DOMAIN = "students.nemsu.edu.ph"; // only used as a login identifier
   const idToEmail = (id) => `${String(id).trim().toLowerCase()}@${STUDENT_DOMAIN}`;
   const must = (res) => {
     if (res.error) throw new Error(res.error.message);
@@ -45,7 +45,7 @@ const { useState, useEffect, useRef } = React;
     date: r.date, conf: r.conf, status: r.status,
   });
 
- 
+  // Logging must never block or break a login
   const safeLog = (fn) => { try { Promise.resolve(fn()).catch(() => {}); } catch (_) {} };
 
   const db = {
@@ -81,19 +81,29 @@ const { useState, useEffect, useRef } = React;
         identifier, role, success: false, user_agent: navigator.userAgent,
       });
     },
-  
+    // Uses a throw-away client so the current session (e.g. the admin) is untouched.
     async createStudent(d) {
       const tmp = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       });
-      const { data, error } = await tmp.auth.signUp({
-        email: idToEmail(d.studentId), password: d.password,
-      });
+      const email = idToEmail(d.studentId);
+      let { data, error } = await tmp.auth.signUp({ email, password: d.password });
+      if (error && /already|registered/i.test(error.message)) {
+        // Account may exist from an earlier half-finished attempt: finish it if no profile yet.
+        const r = await tmp.auth.signInWithPassword({ email, password: d.password });
+        if (r.error) throw new Error("Student ID already registered.");
+        const ex = await tmp.from("profiles").select("id").eq("id", r.data.user.id).maybeSingle();
+        if (ex.data) throw new Error("Student ID already registered.");
+        data = r.data;
+        error = null;
+      }
       if (error) {
-        throw new Error(/already|registered/i.test(error.message) ? "Student ID already registered." : error.message);
+        if (/rate limit/i.test(error.message))
+          throw new Error("Supabase email limit reached. In Supabase turn OFF 'Confirm email' (Authentication → Sign In / Providers → Email), then try again.");
+        throw new Error(error.message);
       }
       if (!data.session) {
-        throw new Error("Turn OFF 'Confirm email' in Supabase (Authentication → Providers → Email).");
+        throw new Error("Turn OFF 'Confirm email' in Supabase (Authentication → Sign In / Providers → Email), then try again.");
       }
       const { error: pe } = await tmp.from("profiles").insert({
         id: data.user.id, role: "student", name: d.name, student_id: d.studentId.trim(),
