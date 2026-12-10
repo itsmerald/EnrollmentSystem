@@ -2759,7 +2759,8 @@ const { useState, useEffect, useRef } = React;
               "Save Subject",
             ),
           ),
-        Object.entries(TERMS).concat([["", "Other subjects"]]).map(([term, title]) => {
+        (() => {
+          const section = (term, title) => {
           const list = subs.filter((s) => (TERMS[s.term] ? s.term : "") === term);
           return list.length > 0 && h("section", { key: title, style: { marginBottom: 22 } },
             h("h3", { style: { fontSize: 14, fontWeight: 700, marginBottom: 8 } }, title),
@@ -2768,7 +2769,7 @@ const { useState, useEffect, useRef } = React;
           {
             style: {
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fill,minmax(275px,1fr))",
+              gridTemplateColumns: term ? "minmax(0,1fr)" : "repeat(auto-fill,minmax(220px,1fr))",
               gap: 10,
             },
           },
@@ -2864,7 +2865,20 @@ const { useState, useEffect, useRef } = React;
             );
           }),
         ));
-        }),
+          };
+          return [
+            h("div", { key: "years", style: { overflowX: "auto", marginBottom: 16 } },
+              h("div", { style: { display: "grid", gridTemplateColumns: "repeat(4, minmax(220px, 1fr))", gap: 14, alignItems: "start" } },
+                ["1st", "2nd", "3rd", "4th"].map((y, n) => h("div", { key: y },
+                  h("h3", { style: { fontSize: 15, fontWeight: 700, color: "#fff", background: "#1b3f6b", borderRadius: 9, padding: "8px 12px", marginBottom: 12 } }, y + " Year"),
+                  section(`Y${n + 1} Sem 1`, "First Semester"),
+                  section(`Y${n + 1} Sem 2`, "Second Semester"),
+                )),
+              ),
+            ),
+            section("", "Other subjects"),
+          ];
+        })(),
       );
     }
 
