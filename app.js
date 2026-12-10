@@ -110,7 +110,7 @@ const { useState, useEffect, useRef } = React;
     async addSubject(s) {
       must(await sb.from("subjects").insert({
         code: s.code, name: s.name, units: +s.units, instructor: s.instructor,
-        sched: s.sched, slots: +s.slots,
+        sched: s.sched, slots: +s.slots, term: s.term || null,
       }));
     },
     async delSubject(id) { must(await sb.rpc("admin_delete_subject", { p_id: id })); },
@@ -410,6 +410,17 @@ const { useState, useEffect, useRef } = React;
           )),
     );
   }
+
+  const TERMS = {
+    "Y1 Sem 1": "1st Year, First Semester",
+    "Y1 Sem 2": "1st Year, Second Semester",
+    "Y2 Sem 1": "2nd Year, First Semester",
+    "Y2 Sem 2": "2nd Year, Second Semester",
+    "Y3 Sem 1": "3rd Year, First Semester",
+    "Y3 Sem 2": "3rd Year, Second Semester",
+    "Y4 Sem 1": "4th Year, First Semester",
+    "Y4 Sem 2": "4th Year, Second Semester",
+  };
 
   function App() {
     const [view, setView] = useState("login");
@@ -2706,7 +2717,13 @@ const { useState, useEffect, useRef } = React;
                   placeholder: "MWF 9:00–10:00 AM",
                 }),
               ),
-              h(
+              h(Fld, { label: "Year and semester" },
+              h("select", { value: nSub.term || "", onChange: (e) => setNSub((p) => ({ ...p, term: e.target.value })) },
+                h("option", { value: "" }, "Other"),
+                Object.entries(TERMS).map(([v, t]) => h("option", { key: v, value: v }, t)),
+              ),
+            ),
+            h(
                 Fld,
                 { label: "Units" },
                 h("input", {
@@ -2742,7 +2759,11 @@ const { useState, useEffect, useRef } = React;
               "Save Subject",
             ),
           ),
-        h(
+        Object.entries(TERMS).concat([["", "Other subjects"]]).map(([term, title]) => {
+          const list = subs.filter((s) => (TERMS[s.term] ? s.term : "") === term);
+          return list.length > 0 && h("section", { key: title, style: { marginBottom: 22 } },
+            h("h3", { style: { fontSize: 14, fontWeight: 700, marginBottom: 8 } }, title),
+            h(
           "div",
           {
             style: {
@@ -2751,7 +2772,7 @@ const { useState, useEffect, useRef } = React;
               gap: 10,
             },
           },
-          subs.map((s) => {
+          list.map((s) => {
             const dc = DC[dept(s.code)] || BRANDM;
             const pct = Math.min(100, Math.round((s.cnt / s.slots) * 100));
             return h(
@@ -2820,7 +2841,6 @@ const { useState, useEffect, useRef } = React;
                   },
                 },
                 h(Badge, { type: "inf" }, s.units + " units"),
-                s.term && h(Badge, { type: "def" }, s.term),
                 h(
                   "span",
                   {
@@ -2843,7 +2863,8 @@ const { useState, useEffect, useRef } = React;
               h(ProgBar, { value: s.cnt, max: s.slots, color: dc }),
             );
           }),
-        ),
+        ));
+        }),
       );
     }
 
