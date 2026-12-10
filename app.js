@@ -27,9 +27,9 @@ const { useState, useEffect, useRef } = React;
     for (const d of Object.keys(DC)) if (c.startsWith(d)) return d;
     return "CC";
   }
-  /* ---------- Supabase data layer ---------- */
+  
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  const STUDENT_DOMAIN = "students.nemsu.edu.ph"; // only used as a login identifier
+  const STUDENT_DOMAIN = "students.nemsu.edu.ph";
   const idToEmail = (id) => `${String(id).trim().toLowerCase()}@${STUDENT_DOMAIN}`;
   const must = (res) => {
     if (res.error) throw new Error(res.error.message);
@@ -45,7 +45,7 @@ const { useState, useEffect, useRef } = React;
     date: r.date, conf: r.conf, status: r.status,
   });
 
-  // Logging must never block or break a login
+ 
   const safeLog = (fn) => { try { Promise.resolve(fn()).catch(() => {}); } catch (_) {} };
 
   const db = {
@@ -81,29 +81,19 @@ const { useState, useEffect, useRef } = React;
         identifier, role, success: false, user_agent: navigator.userAgent,
       });
     },
-    // Uses a throw-away client so the current session (e.g. the admin) is untouched.
+  
     async createStudent(d) {
       const tmp = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       });
-      const email = idToEmail(d.studentId);
-      let { data, error } = await tmp.auth.signUp({ email, password: d.password });
-      if (error && /already|registered/i.test(error.message)) {
-        // Account may exist from an earlier half-finished attempt: finish it if no profile yet.
-        const r = await tmp.auth.signInWithPassword({ email, password: d.password });
-        if (r.error) throw new Error("Student ID already registered.");
-        const ex = await tmp.from("profiles").select("id").eq("id", r.data.user.id).maybeSingle();
-        if (ex.data) throw new Error("Student ID already registered.");
-        data = r.data;
-        error = null;
-      }
+      const { data, error } = await tmp.auth.signUp({
+        email: idToEmail(d.studentId), password: d.password,
+      });
       if (error) {
-        if (/rate limit/i.test(error.message))
-          throw new Error("Supabase email limit reached. In Supabase turn OFF 'Confirm email' (Authentication → Sign In / Providers → Email), then try again.");
-        throw new Error(error.message);
+        throw new Error(/already|registered/i.test(error.message) ? "Student ID already registered." : error.message);
       }
       if (!data.session) {
-        throw new Error("Turn OFF 'Confirm email' in Supabase (Authentication → Sign In / Providers → Email), then try again.");
+        throw new Error("Turn OFF 'Confirm email' in Supabase (Authentication → Providers → Email).");
       }
       const { error: pe } = await tmp.from("profiles").insert({
         id: data.user.id, role: "student", name: d.name, student_id: d.studentId.trim(),
@@ -366,6 +356,58 @@ const { useState, useEffect, useRef } = React;
           label,
         ),
       ),
+    );
+  }
+
+  function AdminGrades({ users, enrolls, subs, toast }) {
+    const [sid, setSid] = useState("");
+    const [grades, setGrades] = useState({});
+    const [busy, setBusy] = useState(true);
+    const GRADES = ["1.00","1.25","1.50","1.75","2.00","2.25","2.50","2.75","3.00","5.00","INC","DRP"];
+    useEffect(() => {
+      setGrades({});
+      if (!sid) return;
+      let live = true;
+      setBusy(true);
+      sb.from("grades").select("*").eq("user_id", sid).then(({ data, error }) => {
+        if (!live) return;
+        if (error) return toast("error", error.message);
+        setGrades(Object.fromEntries(data.map((g) => [g.subject_id, g.grade])));
+        setBusy(false);
+      });
+      return () => { live = false; };
+    }, [sid]);
+    async function save(subId, grade) {
+      const q = grade
+        ? sb.from("grades").upsert({ user_id: sid, subject_id: subId, grade }, { onConflict: "user_id,subject_id" })
+        : sb.from("grades").delete().eq("user_id", sid).eq("subject_id", subId);
+      const { error } = await q;
+      if (error) return toast("error", error.message);
+      setGrades((p) => ({ ...p, [subId]: grade }));
+      toast("success", grade ? "Grade saved." : "Grade removed.");
+    }
+    const ids = new Set(enrolls.filter((e) => e.uid === sid && e.status === "Approved").flatMap((e) => e.subjectIds.map(String)));
+    const mine = subs.filter((s) => ids.has(String(s.id)));
+    return h("div", null,
+      h("h2", { style: { fontSize: 18, fontWeight: 700, marginBottom: "1rem" } }, "Grades"),
+      h("select", { value: sid, "aria-label": "Student", onChange: (e) => setSid(e.target.value), style: { maxWidth: 420, marginBottom: 14 } },
+        h("option", { value: "" }, "Select a student"),
+        users.filter((u) => u.role === "student").map((u) => h("option", { key: u.id, value: u.id }, u.studentId + " - " + u.name)),
+      ),
+      sid && (!mine.length
+        ? h("div", { className: "card" }, "No approved subjects yet. Approve this student's enrollment first.")
+        : h("div", { className: "card", style: { overflowX: "auto" } },
+            h("table", { className: "tbl" },
+              h("thead", null, h("tr", null, ["Code", "Subject", "Units", "Grade"].map((t) => h("th", { key: t }, t)))),
+              h("tbody", null, mine.map((s) => h("tr", { key: s.id },
+                h("td", null, s.code), h("td", null, s.name), h("td", null, s.units),
+                h("td", null, h("select", {
+                  value: grades[String(s.id)] || "", disabled: busy, "aria-label": "Grade for " + s.code,
+                  onChange: (e) => save(String(s.id), e.target.value), style: { minWidth: 100 },
+                }, h("option", { value: "" }, "No grade"), GRADES.map((g) => h("option", { key: g, value: g }, g)))),
+              ))),
+            ),
+          )),
     );
   }
 
@@ -1042,6 +1084,7 @@ const { useState, useEffect, useRef } = React;
       { id: "students", icon: "ti-users", label: "Students" },
       { id: "subjects", icon: "ti-books", label: "Subjects" },
       { id: "enrollments", icon: "ti-list-check", label: "Enrollments" },
+      { id: "grades", icon: "ti-certificate", label: "Grades" },
       { id: "logins", icon: "ti-history", label: "Login Activity" },
     ];
     const tabs = view === "student" ? STABS : ATABS;
@@ -1052,6 +1095,7 @@ const { useState, useEffect, useRef } = React;
         subjects: rAdminSubs,
         enrollments: rAdminEnrolls,
         logins: rAdminLogs,
+        grades: () => h(AdminGrades, { users, enrolls, subs, toast }),
       },
     };
     const content = (CMAP[view]?.[tab] || rBrowse)();
@@ -2776,6 +2820,7 @@ const { useState, useEffect, useRef } = React;
                   },
                 },
                 h(Badge, { type: "inf" }, s.units + " units"),
+                s.term && h(Badge, { type: "def" }, s.term),
                 h(
                   "span",
                   {
